@@ -31,8 +31,10 @@ using namespace lookups;
 /* Configures the protocol's idle group affiliation timer and peer notification. */
 
 uint32_t Host::configureGrpAffTimeout(yaml::Node& protocol, AffiliationLookup& affiliations,
-    Network* network, bool controlEnabled)
+    Network* network, const VoiceChData& controlChData)
 {
+    yaml::Node& control = protocol["control"];
+    const bool controlEnabled = control["enable"].as<bool>(false);
     const yaml::Node& timeout = protocol["grpAffTimeoutMinutes"];
     // Older configurations only advanced timers on control channels.
     const bool disabled = protocol["disableGrpAffTimeout"].as<bool>(false) || (!controlEnabled && timeout.isNone());
@@ -53,7 +55,10 @@ uint32_t Host::configureGrpAffTimeout(yaml::Node& protocol, AffiliationLookup& a
         }
     }
 
-    affiliations.setGrpAffTimeout(minutes * 60U);
+    // Conventional sites may run non-dedicated control signaling locally.
+    const bool dedicated = controlEnabled && control["dedicated"].as<bool>(false);
+    const bool remoteControl = !controlChData.address().empty() && controlChData.port() > 0U;
+    affiliations.setGrpAffTimeout(minutes * 60U, !dedicated && !remoteControl);
     affiliations.setGrpAffTimeoutCallback([network](uint32_t srcId) {
         if (network != nullptr)
             network->announceGroupAffiliationRemoval(srcId);

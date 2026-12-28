@@ -295,7 +295,7 @@ void Control::setOptions(yaml::Node& conf, ::lookups::VoiceChData controlChData,
     m_slot1->setNotifyCC(notifyCC);
     m_slot2->setNotifyCC(notifyCC);
 
-    const uint32_t grpAffTimeoutMinutes = Host::configureGrpAffTimeout(dmrProtocol, *Slot::s_affiliations, m_network, m_enableTSCC);
+    const uint32_t grpAffTimeoutMinutes = Host::configureGrpAffTimeout(dmrProtocol, *Slot::s_affiliations, m_network, controlChData);
     bool disableUnitRegTimeout = dmrProtocol["disableUnitRegTimeout"].as<bool>(false);
     m_slot1->s_affiliations->setDisableUnitRegTimeout(disableUnitRegTimeout);
     m_slot2->s_affiliations->setDisableUnitRegTimeout(disableUnitRegTimeout);

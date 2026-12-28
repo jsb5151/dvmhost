@@ -672,6 +672,103 @@ public:
     p25::Control* m_control;
 };
 
+TEST_CASE("Enhanced conventional P25 refreshes only the radio keying up on its affiliated group",
+    "[p25][host][rf][aff-timeout]")
+{
+    using namespace p25::defines;
+    const bool dvrsTransmits = GENERATE(true, false);
+    P25HostHarness harness;
+    harness.m_chLookup.setRFChData(1U, lookups::VoiceChData(1U, 1U, "", 0U, ""));
+    REQUIRE(harness.m_chLookup.initializeRFCh(1U));
+    yaml::Node conf;
+    conf["protocols"]["p25"]["control"]["enable"] = "true";
+    conf["protocols"]["p25"]["control"]["dedicated"] = "false";
+    conf["protocols"]["p25"]["grpAffTimeoutMinutes"] = "1";
+    conf["protocols"]["p25"]["verifyAff"] = "true";
+    harness.m_control->setOptions(conf, "TEST", lookups::VoiceChData(), 1U, 1U, 1U, 1U, 1U, 1U, false);
+
+    // A Motorola DVRS affiliation triggers the existing implicit unit registration.
+    auto* affiliations = harness.m_control->affiliations();
+    const uint32_t dvrsId = dvrsTransmits ? 1U : 2U;
+    const uint32_t conventionalId = dvrsTransmits ? 2U : 1U;
+    uint8_t raw[P25_TSBK_LENGTH_BYTES] = { 0U };
+    raw[0U] = 0x80U | TSBKO::IOSP_GRP_AFF;
+    raw[1U] = MFG_MOT;
+    SET_UINT16(1U, raw, 3U);
+    SET_UINT16(1U, raw, 5U);
+    SET_UINT24(dvrsId, raw, 7U);
+    edac::CRC::addCCITT162(raw, P25_TSBK_LENGTH_BYTES);
+    REQUIRE(HostTestHooks::p25ProcessRawTSBK(*harness.m_control, raw));
+    REQUIRE(affiliations->isUnitReg(dvrsId));
+    REQUIRE(affiliations->isGroupAff(dvrsId, 1U));
+    affiliations->unitReg(conventionalId);
+    affiliations->groupAff(conventionalId, 1U);
+    harness.m_control->clockSiteData(30000U);
+
+    // Use an existing grant so a new grant cannot independently renew registration.
+    REQUIRE(HostTestHooks::p25SeedGrant(*harness.m_control, 1U, 1U, false));
+    uint8_t frame[P25_LDU_FRAME_LENGTH_BYTES + 2U];
+    buildP25RFFrame(CAL_P25_LDU1_1K, frame);
+    HostTestHooks::p25StampRFFrameNID(*harness.m_control, frame, DUID::LDU1);
+    REQUIRE(harness.m_control->processFrame(frame, sizeof(frame)));
+    REQUIRE(affiliations->unitRegTimer(1U) == 30U);
+
+    harness.m_control->clockSiteData(30000U);
+    REQUIRE_FALSE(affiliations->isGroupAff(2U, 1U));
+    REQUIRE(affiliations->isUnitReg(2U));
+    REQUIRE(affiliations->isGroupAff(1U, 1U));
+    harness.m_control->clockSiteData(30000U);
+    REQUIRE_FALSE(affiliations->isGroupAff(1U, 1U));
+    REQUIRE(affiliations->isUnitReg(1U));
+}
+
+TEST_CASE("P25 voice refreshes an existing affiliation only on a standalone repeater",
+    "[p25][host][rf][aff-timeout]")
+{
+    const bool remoteControl = GENERATE(true, false);
+    P25HostHarness harness;
+    yaml::Node conf;
+    conf["protocols"]["p25"]["grpAffTimeoutMinutes"] = "1";
+    const lookups::VoiceChData endpoint(1U, 1U, "127.0.0.1", remoteControl ? 1234U : 0U, "");
+    harness.m_control->setOptions(conf, "TEST", endpoint, 1U, 1U, 1U, 1U, 1U, 1U, false);
+    auto* affiliations = harness.m_control->affiliations();
+    affiliations->groupAff(1U, 1U);
+    harness.m_control->clockSiteData(30000U);
+
+    uint8_t frame[p25::defines::P25_LDU_FRAME_LENGTH_BYTES + 2U];
+    buildP25RFFrame(CAL_P25_LDU1_1K, frame);
+    HostTestHooks::p25StampRFFrameNID(*harness.m_control, frame, p25::defines::DUID::LDU1);
+    REQUIRE(harness.m_control->processFrame(frame, sizeof(frame)));
+    harness.m_control->clockSiteData(30000U);
+    REQUIRE(affiliations->isGroupAff(1U, 1U) == !remoteControl);
+}
+
+TEST_CASE("Trunked P25 group affiliation expires after twelve hours even with regular grant activity",
+    "[p25][host][aff-timeout]")
+{
+    P25HostHarness harness;
+    yaml::Node conf;
+    conf["protocols"]["p25"]["control"]["enable"] = "true";
+    conf["protocols"]["p25"]["control"]["dedicated"] = "true";
+    harness.m_control->setOptions(conf, "TEST", lookups::VoiceChData(), 1U, 1U, 1U, 1U, 1U, 1U, false);
+    auto* affiliations = harness.m_control->affiliations();
+    affiliations->unitReg(1001U);
+    affiliations->groupAff(1001U, 2001U);
+
+    // Simulate the registration refresh performed by RF grants every three hours.
+    const uint32_t interval = 3U * 60U * 60U * 1000U;
+    for (unsigned int i = 0U; i < 3U; ++i) {
+        harness.m_control->clockSiteData(interval);
+        affiliations->touchUnitRegTimer(1001U);
+        affiliations->touchGroupAffOnRF(1001U, 2001U);
+    }
+    harness.m_control->clockSiteData(interval - 1U);
+    REQUIRE(affiliations->isGroupAff(1001U, 2001U));
+    harness.m_control->clockSiteData(1U);
+    REQUIRE_FALSE(affiliations->isGroupAff(1001U, 2001U));
+    REQUIRE(affiliations->isUnitReg(1001U));
+}
+
 TEST_CASE("P25 validates group affiliation minutes and preserves the control channel default", "[p25][host][aff-timeout]")
 {
     const std::string value = GENERATE("", "0", "-1", "1.5", "71582", "71583", "4294967297");

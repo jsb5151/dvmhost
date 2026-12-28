@@ -522,7 +522,7 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, const :
 
     m_controlChData = controlChData;
 
-    const uint32_t grpAffTimeoutMinutes = Host::configureGrpAffTimeout(p25Protocol, *m_affiliations, m_network, m_enableControl);
+    const uint32_t grpAffTimeoutMinutes = Host::configureGrpAffTimeout(p25Protocol, *m_affiliations, m_network, controlChData);
     // set the grant release callback
     m_affiliations->setReleaseGrantCallback([=](uint32_t chNo, uint32_t srcId, uint32_t dstId, uint8_t slot) {
         const bool networkGrant = m_affiliations->isNetGranted(dstId);

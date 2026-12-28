@@ -661,6 +661,10 @@ bool Voice::process(uint8_t* data, uint32_t len)
                 }
             }
 
+            // Only the first accepted LDU1 identifies a new key-up.
+            if (alreadyDecoded && m_rfLC.getGroup())
+                m_p25->m_affiliations->touchGroupAffOnRF(m_rfLC.getSrcId(), m_rfLC.getDstId());
+
             if (!alreadyDecoded) {
                 bool ret = m_rfLC.decodeLDU1(data + 2U);
                 if (!ret) {

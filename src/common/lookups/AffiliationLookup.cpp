@@ -13,6 +13,7 @@
 using namespace lookups;
 
 #include <cassert>
+#include <mutex>
 
 // ---------------------------------------------------------------------------
 //  Constants
@@ -47,6 +48,7 @@ AffiliationLookup::AffiliationLookup(const std::string name, ChannelLookup* chan
     m_disableGrpAffTimeout(false),
     m_unitRegTimeout(UNIT_REG_TIMEOUT),
     m_grpAffTimeout(DEFAULT_GRP_AFF_TIMEOUT_MINUTES * 60U),
+    m_refreshGrpAffOnRF(false),
     m_verbose(verbose)
 {
     m_name = name;
@@ -274,6 +276,26 @@ void AffiliationLookup::groupAff(uint32_t srcId, uint32_t dstId)
 
         __unlock();
     }
+}
+
+/* Refresh only the transmitting radio's current group affiliation. */
+
+void AffiliationLookup::touchGroupAffOnRF(uint32_t srcId, uint32_t dstId)
+{
+    if (!m_refreshGrpAffOnRF || m_disableGrpAffTimeout || srcId == 0U || dstId == 0U)
+        return;
+
+    // Serialize with affiliation changes and the site timer scan. An expired
+    // timer may already be queued for removal and must not be restarted.
+    std::lock_guard<std::mutex> guard(m_mutex);
+    m_grpAffTable.lock(false);
+    const auto affiliation = m_grpAffTable.find(srcId);
+    if (affiliation != m_grpAffTable.end() && affiliation->second == dstId) {
+        auto timer = m_grpAffTimers.find(srcId);
+        if (timer != m_grpAffTimers.end() && timer->second.isRunning() && !timer->second.hasExpired())
+            timer->second.start();
+    }
+    m_grpAffTable.unlock();
 }
 
 /* Helper to group unaffiliate a source ID. */

@@ -343,7 +343,7 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, lookups
 
     m_controlChData = controlChData;
 
-    const uint32_t grpAffTimeoutMinutes = Host::configureGrpAffTimeout(nxdnProtocol, *m_affiliations, m_network, m_enableControl);
+    const uint32_t grpAffTimeoutMinutes = Host::configureGrpAffTimeout(nxdnProtocol, *m_affiliations, m_network, controlChData);
     bool disableUnitRegTimeout = nxdnProtocol["disableUnitRegTimeout"].as<bool>(false);
     m_affiliations->setDisableUnitRegTimeout(disableUnitRegTimeout);
 

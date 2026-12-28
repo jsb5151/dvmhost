@@ -101,11 +101,11 @@ public:
      * @param protocol Protocol configuration section.
      * @param affiliations Lookup owned by the protocol controller.
      * @param network Network to notify on expiry, or nullptr for standalone operation.
-     * @param controlEnabled True if a control channel already clocks affiliations.
+     * @param controlChData Remote control channel endpoint for trunked voice channels.
      * @returns Effective timeout in minutes, or zero if disabled.
      */
     static uint32_t configureGrpAffTimeout(yaml::Node& protocol, lookups::AffiliationLookup& affiliations,
-        network::Network* network, bool controlEnabled);
+        network::Network* network, const lookups::VoiceChData& controlChData);
 
     /**
      * @brief Gets the RF channel lookup class.

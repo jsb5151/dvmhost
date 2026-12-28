@@ -215,6 +215,9 @@ bool Voice::process(uint8_t* data, uint32_t len)
             m_slot->writeNetwork(data, DataType::VOICE_LC_HEADER, controlByte);
 
             m_slot->m_rfState = RS_RF_AUDIO;
+            if (flco == FLCO::GROUP)
+                m_slot->s_affiliations->touchGroupAffOnRF(srcId, dstId);
+
             m_slot->m_rfLossWatchdog.start();
             m_slot->m_rfLastDstId = dstId;
             m_slot->m_rfLastSrcId = srcId;
@@ -739,6 +742,8 @@ bool Voice::process(uint8_t* data, uint32_t len)
                 m_slot->writeNetwork(data, DataType::VOICE, 0U, errors);
 
                 m_slot->m_rfState = RS_RF_AUDIO;
+                if (flco == FLCO::GROUP)
+                    m_slot->s_affiliations->touchGroupAffOnRF(srcId, dstId);
 
                 m_slot->m_rfTGHang.start();
                 m_slot->m_netTGHang.stop();

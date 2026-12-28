@@ -186,6 +186,12 @@ Set `grpAffTimeoutMinutes` under `protocols.dmr`, `protocols.p25`, or `protocols
 
 With a control channel, omitting the setting keeps the 12-hour default. Without a control channel, the Host only expires locally tracked group affiliations when you specify this setting. `disableGrpAffTimeout: true` overrides it. Unit deregistration can still remove an affiliation earlier, including when P25 WUID validity expires.
 
+On conventional and enhanced conventional repeaters, each accepted RF group call restarts the full timeout for the transmitting radio's existing affiliation with that talkgroup. The Host uses the radio ID and talkgroup ID it decodes over the air, including for DVRS traffic. Listening, network traffic, and private calls do not refresh the timer. Dedicated control channels and trunked voice channels with a remote control channel address and nonzero port keep their existing timer behavior.
+
+For example, with a 30-minute timeout, a radio that affiliates at 10:00 and keys up on that group at 10:20 stays affiliated until 10:50 unless it deregisters, changes groups, or refreshes again. Other radios on the group keep their own deadlines. The refresh does not create affiliations or renew unit registration. Existing registration and grant rules still apply.
+
+On trunked P25, the group timer starts when the radio first affiliates or changes talkgroups. Voice grants can renew unit registration while the group timer continues to run. Repeating the same affiliation request also leaves the deadline unchanged. A valid response to a pending affiliation query restarts both timers. The Host does not automatically query the radio before group expiry.
+
 The FNE controls traffic delivery separately. By default, `master.allowConvSiteAffOverride: true` lets conventional peers receive traffic even after their last affiliation expires. For affiliation-based routing, set that flag to `false` and review the talkgroup's [affiliation and always-send rules](docs/data-files/talkgroup-rules.md).
 
 ### (Air Interface) Transmit Calibration (using setup TUI, if available)

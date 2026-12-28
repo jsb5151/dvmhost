@@ -499,6 +499,33 @@ public:
     dmr::Control* m_control;
 };
 
+TEST_CASE("DMR RF key-up refreshes group affiliation only on conventional sites", "[dmr][host][rf][aff-timeout]")
+{
+    DMRHostHarness harness;
+    REQUIRE(harness.m_chLookup.initializeRFCh(101U));
+    yaml::Node conf;
+    conf["protocols"]["dmr"]["control"]["enable"] = "true";
+    conf["protocols"]["dmr"]["control"]["slot"] = "1";
+    conf["protocols"]["dmr"]["grpAffTimeoutMinutes"] = "1";
+    bool dedicated = false;
+    SECTION("Enhanced conventional") {
+        conf["protocols"]["dmr"]["control"]["dedicated"] = "false";
+    }
+    SECTION("Dedicated control channel") {
+        conf["protocols"]["dmr"]["control"]["dedicated"] = "true";
+        dedicated = true;
+    }
+    harness.m_control->setOptions(conf, lookups::VoiceChData(), 1U, 1U, 1U, 101U, false);
+    auto* affiliations = harness.m_control->affiliations();
+    affiliations->groupAff(1001U, 2001U);
+    harness.m_control->clockSiteData(30000U);
+    dmr::Slot* slot = dedicated ? HostTestHooks::dmrSlot2(*harness.m_control) : HostTestHooks::dmrSlot1(*harness.m_control);
+    REQUIRE(HostTestHooks::dmrStartRFVoiceCall(*slot, 1001U, 2001U));
+
+    harness.m_control->clockSiteData(30000U);
+    REQUIRE(affiliations->isGroupAff(1001U, 2001U) == !dedicated);
+}
+
 TEST_CASE("DMR clocks the shared group affiliation timeout once across both slots", "[dmr][host][aff-timeout]")
 {
     DMRHostHarness harness;

@@ -529,7 +529,10 @@ TEST_CASE("Conventional NXDN expires only the configured idle affiliation and in
     affiliations->unitReg(1001U);
     affiliations->groupAff(1001U, 2001U);
     harness.m_control->clockSiteData(30000U);
-    affiliations->touchUnitReg(1001U);
+    REQUIRE(HostTestHooks::nxdnStartRFCall(*harness.m_control, 1001U, 2001U));
+    HostTestHooks::nxdnClearRFCall(*harness.m_control);
+    harness.m_control->clockSiteData(30000U);
+    REQUIRE(HostTestHooks::nxdnStartRFCall(*harness.m_control, 1001U, 2001U));
     harness.m_control->clockSiteData(59999U);
     REQUIRE(affiliations->isGroupAff(1001U, 2001U));
     REQUIRE(harness.network()->expiredAffiliations.empty());
@@ -539,6 +542,34 @@ TEST_CASE("Conventional NXDN expires only the configured idle affiliation and in
     REQUIRE(affiliations->isUnitReg(1001U));
     harness.m_control->clockSiteData(60000U);
     REQUIRE(harness.network()->expiredAffiliations == std::vector<uint32_t>{ 1001U });
+}
+
+TEST_CASE("NXDN ignores unrelated activity for conventional affiliation expiry", "[nxdn][host][rf][aff-timeout]")
+{
+    NXDNHostHarness harness;
+    yaml::Node conf;
+    conf["protocols"]["nxdn"]["grpAffTimeoutMinutes"] = "1";
+    harness.m_control->setOptions(conf, "TEST", lookups::VoiceChData(), 1U, 1U, 1U, 1U, false);
+    auto* affiliations = harness.m_control->affiliations();
+    affiliations->groupAff(1001U, 2001U);
+    harness.m_control->clockSiteData(30000U);
+
+    SECTION("Another talkgroup") {
+        REQUIRE(HostTestHooks::nxdnStartRFCall(*harness.m_control, 1001U, 2002U));
+    }
+    SECTION("Individual call to the same numeric destination") {
+        REQUIRE(HostTestHooks::nxdnStartRFCall(*harness.m_control, 1001U, 2001U, false));
+    }
+    SECTION("Rejected RF call") {
+        harness.m_tidLookup.addEntry(2001U, 0U, true, false, false, lookups::TG_STRAPPING_STRAPPED);
+        REQUIRE_FALSE(HostTestHooks::nxdnStartRFCall(*harness.m_control, 1001U, 2001U));
+    }
+    SECTION("Network call") {
+        harness.startNetworkVoiceCall(1001U, 2001U);
+    }
+    REQUIRE(affiliations->isGroupAff(1001U, 2001U));
+    harness.m_control->clockSiteData(30000U);
+    REQUIRE(affiliations->grpAffSize() == 0U);
 }
 
 TEST_CASE("Conventional NXDN keeps legacy and disabled affiliations", "[nxdn][host][aff-timeout]")

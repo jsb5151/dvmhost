@@ -298,6 +298,8 @@ bool Voice::process(FuncChannelType::E fct, ChOption::E option, uint8_t* data, u
             m_nxdn->m_networkWatchdog.start();
             m_nxdn->m_rfTimeoutTimer.start();
             m_nxdn->m_rfState = RS_RF_AUDIO;
+            if (type == MessageType::RTCH_VCALL && group)
+                m_nxdn->m_affiliations->touchGroupAffOnRF(srcId, dstId);
 
             m_nxdn->m_minRSSI = m_nxdn->m_rssi;
             m_nxdn->m_maxRSSI = m_nxdn->m_rssi;
@@ -450,6 +452,8 @@ bool Voice::process(FuncChannelType::E fct, ChOption::E option, uint8_t* data, u
             m_rfBits = 1U;
             m_nxdn->m_rfTimeoutTimer.start();
             m_nxdn->m_rfState = RS_RF_AUDIO;
+            if (group)
+                m_nxdn->m_affiliations->touchGroupAffOnRF(srcId, dstId);
 
             m_nxdn->m_minRSSI = m_nxdn->m_rssi;
             m_nxdn->m_maxRSSI = m_nxdn->m_rssi;

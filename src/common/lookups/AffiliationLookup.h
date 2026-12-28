@@ -141,6 +141,12 @@ namespace lookups
          */
         virtual void groupAff(uint32_t srcId, uint32_t dstId);
         /**
+         * @brief Restarts a matching conventional affiliation on an accepted RF group call.
+         * @param srcId Transmitting radio ID.
+         * @param dstId Talkgroup ID.
+         */
+        void touchGroupAffOnRF(uint32_t srcId, uint32_t dstId);
+        /**
          * @brief Helper to group unaffiliate a source ID.
          * @param srcId Source Radio ID.
          * @returns bool True, if source ID has deaffiliated, otherwise false.
@@ -309,8 +315,13 @@ namespace lookups
         /**
          * @brief Sets the idle timeout for new group affiliations.
          * @param timeout Timeout in seconds.
+         * @param refreshOnRF Restart the timeout on matching conventional RF group calls.
          */
-        void setGrpAffTimeout(uint32_t timeout) { m_grpAffTimeout = timeout; }
+        void setGrpAffTimeout(uint32_t timeout, bool refreshOnRF = false)
+        {
+            m_grpAffTimeout = timeout;
+            m_refreshGrpAffOnRF = refreshOnRF;
+        }
         /**
          * @brief Helper to determine if the group affiliation timeout is enabled or not.
          * @returns bool True, if idle group affiliation timeouts are disabled, otherwise false.
@@ -370,6 +381,7 @@ namespace lookups
         bool m_disableGrpAffTimeout;
         uint32_t m_unitRegTimeout;
         uint32_t m_grpAffTimeout;
+        bool m_refreshGrpAffOnRF;
 
         bool m_verbose;
 
