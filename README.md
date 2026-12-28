@@ -190,9 +190,19 @@ On conventional and enhanced conventional repeaters, each accepted RF group call
 
 For example, with a 30-minute timeout, a radio that affiliates at 10:00 and keys up on that group at 10:20 stays affiliated until 10:50 unless it deregisters, changes groups, or refreshes again. Other radios on the group keep their own deadlines. The refresh does not create affiliations or renew unit registration. Existing registration and grant rules still apply.
 
-On trunked P25, the group timer starts when the radio first affiliates or changes talkgroups. Voice grants can renew unit registration while the group timer continues to run. Repeating the same affiliation request also leaves the deadline unchanged. A valid response to a pending affiliation query restarts both timers. The Host does not automatically query the radio before group expiry.
+On trunked P25, the group timer starts when the radio first affiliates or changes talkgroups. Voice grants can renew unit registration while the group timer continues to run. Repeating the same affiliation request also leaves the deadline unchanged. A valid response to a pending affiliation query restarts both timers.
 
 The FNE controls traffic delivery separately. By default, `master.allowConvSiteAffOverride: true` lets conventional peers receive traffic even after their last affiliation expires. For affiliation-based routing, set that flag to `false` and review the talkgroup's [affiliation and always-send rules](docs/data-files/talkgroup-rules.md).
+
+### Automatic P25 Group Affiliation Queries
+
+To enable automatic queries, set `autoGroupAffQuery: true` under `protocols.p25` and restart the Host. The default is off. This feature requires duplex operation and `protocols.p25.control.enable: true`. It works with both dedicated trunked control channels and enhanced conventional repeaters.
+
+The Host sends a standard MFID (`0x00`) Group Affiliation Query to a registered, affiliated radio when either enabled timer has 60 seconds left. Set `grpAffQueryLeadSeconds` to a positive number of whole seconds to change the lead time. The Host limits it to half of each timeout, so a one-minute affiliation timeout uses a 30-second lead by default. Radios without a registration or without a group affiliation are skipped.
+
+One query covers overlapping deadlines. The Host staggers automatic transmissions, including retries, to at most one attempt every 250 ms and defers them during calls. A busy channel or many simultaneous deadlines can leave fewer than four retries before expiry. Allow a longer lead on busy sites. Manual queries retain their selected MFID.
+
+A matching reply renews both timers. A group mismatch follows the existing denial and re-registration procedure. Silence leaves both deadlines unchanged. Disabling either timeout removes it as a trigger. Disabling both stops automatic queries.
 
 ### (Air Interface) Transmit Calibration (using setup TUI, if available)
 

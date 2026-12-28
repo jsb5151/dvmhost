@@ -28,6 +28,7 @@
 #include "common/p25/lc/tdulc/LC_TDULC_RAW.h"
 #include "common/p25/lc/tdulc/TDULCFactory.h"
 #include "common/p25/lc/tsbk/IOSP_EXT_FNCT.h"
+#include "common/p25/lc/tsbk/OSP_GRP_AFF_Q.h"
 #include "host/modem/Modem.h"
 #include "modem/port/IModemPort.h"
 #include "host/HostTestHooks.h"
@@ -671,6 +672,242 @@ public:
     P25TestNetwork* m_network;
     p25::Control* m_control;
 };
+
+/** @brief Read a queued RF query and verify the on-air identifiers. */
+static uint32_t readGroupAffQuery(p25::Control& control, uint8_t mfId)
+{
+    using namespace p25::defines;
+    uint8_t frame[P25_PDU_FRAME_LENGTH_BYTES + 2U];
+    REQUIRE(control.getFrame(frame) == P25_TSDU_FRAME_LENGTH_BYTES + 2U);
+    p25::lc::tsbk::OSP_GRP_AFF_Q query;
+    REQUIRE(query.decode(frame + 2U));
+    REQUIRE(query.getDecodedRaw()[0U] == 0xAAU); // last block, OSP_GRP_AFF_Q
+    REQUIRE(query.getDecodedRaw()[1U] == mfId);
+    REQUIRE(query.getSrcId() == WUID_FNE);
+    return query.getDstId();
+}
+
+TEST_CASE("Automatic P25 queries check either expiry and renew both timers on a matching response",
+    "[p25][host][aff-timeout][gaq]")
+{
+    using namespace p25::defines;
+    const bool dedicated = GENERATE(true, false);
+    const uint32_t minutes = GENERATE(2U, 240U, 720U);
+    CAPTURE(dedicated, minutes);
+    P25HostHarness harness(true, false, 0U, 1U, false, false, true);
+    auto& control = *harness.m_control;
+    yaml::Node conf;
+    auto& p25 = conf["protocols"]["p25"];
+    p25["control"]["enable"] = "true";
+    p25["control"]["dedicated"] = dedicated ? "true" : "false";
+    p25["control"]["redundantImmediate"] = "false";
+    p25["autoGroupAffQuery"] = "true";
+    p25["grpAffTimeoutMinutes"] = std::to_string(minutes);
+    control.setOptions(conf, "TEST", lookups::VoiceChData(), 1U, 1U, 1U, 1U, 1U, 1U, false);
+    auto* affiliations = control.affiliations();
+    affiliations->unitReg(1001U);
+    affiliations->groupAff(1001U, 2001U);
+    HostTestHooks::p25SetLastMFId(control, MFG_MOT);
+
+    const uint32_t queryAt = (std::min(minutes, 240U) - 1U) * 60000U;
+    uint8_t frame[P25_PDU_FRAME_LENGTH_BYTES + 2U];
+    control.clockSiteData(queryAt - 1U);
+    HostTestHooks::p25ClockControl(control, 250U);
+    REQUIRE(control.getFrame(frame) == 0U);
+    control.clockSiteData(1U);
+    HostTestHooks::p25ClockControl(control, 250U);
+    REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+    REQUIRE(HostTestHooks::p25LastMFId(control) == MFG_MOT);
+    REQUIRE(control.getFrame(frame) == 0U);
+    REQUIRE(affiliations->unitRegTimer(1001U) == queryAt / 1000U);
+
+    uint8_t raw[P25_TSBK_LENGTH_BYTES] = { 0U };
+    raw[0U] = 0x80U | TSBKO::ISP_GRP_AFF_Q_RSP;
+    SET_UINT16(0xFFFEU, raw, 3U);
+    SET_UINT16(2001U, raw, 5U);
+    SET_UINT24(1001U, raw, 7U);
+    edac::CRC::addCCITT162(raw, P25_TSBK_LENGTH_BYTES);
+    REQUIRE(HostTestHooks::p25ProcessRawTSBK(control, raw));
+    REQUIRE(affiliations->unitRegTimer(1001U) == 0U);
+    REQUIRE(control.getFrame(frame) == P25_TSDU_FRAME_LENGTH_BYTES + 2U);
+    REQUIRE(control.getFrame(frame) > 0U);
+    REQUIRE(frame[0U] == modem::TAG_EOT); // trailing null pad
+    HostTestHooks::p25ClockControl(control, 4000U);
+    REQUIRE(control.getFrame(frame) == 0U);
+
+    // The original deadline can pass and the next cycle must still fire.
+    control.clockSiteData(queryAt);
+    HostTestHooks::p25ClockControl(control, 250U);
+    REQUIRE(affiliations->isUnitReg(1001U));
+    REQUIRE(affiliations->isGroupAff(1001U, 2001U));
+    REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+}
+
+TEST_CASE("P25 automatic queries preserve manual requests and normal expiry", "[p25][host][aff-timeout][gaq]")
+{
+    using namespace p25::defines;
+    P25HostHarness harness(true, false, 0U, 1U, false, false, true);
+    auto& control = *harness.m_control;
+    yaml::Node conf;
+    auto& p25 = conf["protocols"]["p25"];
+    p25["control"]["enable"] = "true";
+    p25["control"]["redundantImmediate"] = "false";
+    p25["autoGroupAffQuery"] = "true";
+    p25["grpAffTimeoutMinutes"] = "2";
+    auto* affiliations = control.affiliations();
+    auto setup = [&]() {
+        control.setOptions(conf, "TEST", lookups::VoiceChData(), 1U, 1U, 1U, 1U, 1U, 1U, false);
+        affiliations->unitReg(1001U);
+        affiliations->groupAff(1001U, 2001U);
+        affiliations->groupAff(1002U, 2001U);
+        affiliations->unitReg(1003U);
+        HostTestHooks::p25SetLastMFId(control, MFG_MOT);
+    };
+    uint8_t frame[P25_PDU_FRAME_LENGTH_BYTES + 2U];
+    auto advance = [&](uint32_t ms) {
+        control.clockSiteData(ms);
+        HostTestHooks::p25ClockControl(control, ms);
+    };
+
+    SECTION("An unanswered query retries four times and does not extend the group deadline") {
+        p25["disableUnitRegTimeout"] = "true";
+        setup();
+        advance(60000U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+        for (unsigned int i = 0; i < 4U; ++i) {
+            advance(4000U);
+            REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+        }
+        advance(4000U);
+        advance(39999U);
+        REQUIRE(control.getFrame(frame) == 0U);
+        REQUIRE(affiliations->isGroupAff(1001U, 2001U));
+        advance(1U);
+        REQUIRE_FALSE(affiliations->isGroupAff(1001U, 2001U));
+        REQUIRE(affiliations->isUnitReg(1001U));
+    }
+    SECTION("A manual query already in flight keeps its MFID") {
+        setup();
+        control.clockSiteData(60000U);
+        control.control()->writeRF_TSDU_Grp_Aff_Q(1001U);
+        REQUIRE(readGroupAffQuery(control, MFG_MOT) == 1001U);
+        HostTestHooks::p25ClockControl(control, 250U);
+        REQUIRE(control.getFrame(frame) == 0U);
+        advance(3750U);
+        REQUIRE(readGroupAffQuery(control, MFG_MOT) == 1001U);
+    }
+    SECTION("A deregistered radio receives no further retries") {
+        setup();
+        advance(60000U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+        REQUIRE(affiliations->unitDereg(1001U));
+        advance(4000U);
+        REQUIRE(control.getFrame(frame) == 0U);
+    }
+    SECTION("The WUID timer works independently of disabled group expiry") {
+        p25["disableGrpAffTimeout"] = "true";
+        setup();
+        advance(60000U);
+        REQUIRE(control.getFrame(frame) == 0U);
+        advance(238U * 60000U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+        advance(250U);
+        REQUIRE(control.getFrame(frame) == 0U);
+    }
+    SECTION("A one-minute timer does not query immediately on registration") {
+        p25["grpAffTimeoutMinutes"] = "1";
+        setup();
+        advance(250U);
+        REQUIRE(control.getFrame(frame) == 0U);
+        advance(29750U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+    }
+    SECTION("Activity before the next retry cancels the outstanding query") {
+        setup();
+        advance(60000U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+        affiliations->touchGroupAffOnRF(1001U, 2001U);
+        advance(4000U);
+        REQUIRE(control.getFrame(frame) == 0U);
+        advance(56000U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+    }
+    SECTION("Simultaneous deadlines are staggered and an active group is deferred") {
+        setup();
+        affiliations->groupAff(1003U, 2002U);
+        REQUIRE(harness.m_chLookup.initializeRFCh(1U));
+        control.clockSiteData(60000U);
+        REQUIRE(HostTestHooks::p25SeedGrant(control, 1001U, 2001U, false));
+        HostTestHooks::p25ClockControl(control, 250U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1003U);
+        REQUIRE(HostTestHooks::p25ReleaseGrant(control, 2001U));
+        HostTestHooks::p25ClockControl(control, 249U);
+        REQUIRE(control.getFrame(frame) == 0U);
+        HostTestHooks::p25ClockControl(control, 1U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+    }
+    SECTION("An invalid lead falls back to sixty seconds") {
+        p25["grpAffQueryLeadSeconds"] = GENERATE("0", "-1", "4.5", "bad");
+        setup();
+        advance(60000U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+    }
+    SECTION("An old response after a talkgroup change cannot renew or revoke the new group") {
+        setup();
+        advance(60000U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+        affiliations->groupAff(1001U, 2002U);
+        uint8_t raw[P25_TSBK_LENGTH_BYTES] = { 0U };
+        raw[0U] = 0x80U | TSBKO::ISP_GRP_AFF_Q_RSP;
+        SET_UINT16(0xFFFEU, raw, 3U);
+        SET_UINT16(2001U, raw, 5U);
+        SET_UINT24(1001U, raw, 7U);
+        edac::CRC::addCCITT162(raw, P25_TSBK_LENGTH_BYTES);
+        REQUIRE(HostTestHooks::p25ProcessRawTSBK(control, raw));
+        REQUIRE(affiliations->isGroupAff(1001U, 2002U));
+        REQUIRE(affiliations->unitRegTimer(1001U) == 60U);
+        REQUIRE(control.getFrame(frame) > 0U);
+        REQUIRE(frame[0U] == modem::TAG_EOT);
+        advance(4000U);
+        REQUIRE(control.getFrame(frame) == 0U);
+    }
+    SECTION("An explicit lead time is respected") {
+        p25["grpAffQueryLeadSeconds"] = "45";
+        setup();
+        advance(60000U);
+        REQUIRE(control.getFrame(frame) == 0U);
+        advance(15000U);
+        REQUIRE(readGroupAffQuery(control, MFG_STANDARD) == 1001U);
+    }
+}
+
+TEST_CASE("P25 automatic queries require opt-in, control signalling and an enabled timer",
+    "[p25][host][aff-timeout][gaq]")
+{
+    P25HostHarness harness(true, false, 0U, 1U, false, false, true);
+    auto& control = *harness.m_control;
+    yaml::Node conf;
+    auto& protocol = conf["protocols"]["p25"];
+    protocol["control"]["enable"] = "true";
+    protocol["grpAffTimeoutMinutes"] = "240";
+    SECTION("Default settings") {}
+    SECTION("No control signalling") {
+        protocol["control"]["enable"] = "false";
+        protocol["autoGroupAffQuery"] = "true";
+    }
+    SECTION("Both timeouts disabled") {
+        protocol["autoGroupAffQuery"] = "true";
+        protocol["disableGrpAffTimeout"] = "true";
+        protocol["wuidValidity"] = "255";
+    }
+    control.setOptions(conf, "TEST", lookups::VoiceChData(), 1U, 1U, 1U, 1U, 1U, 1U, false);
+    control.affiliations()->unitReg(1001U);
+    control.affiliations()->groupAff(1001U, 2001U);
+    control.clockSiteData(239U * 60000U);
+    HostTestHooks::p25ClockControl(control, 250U);
+    uint8_t frame[p25::defines::P25_PDU_FRAME_LENGTH_BYTES + 2U];
+    REQUIRE(control.getFrame(frame) == 0U);
+}
 
 TEST_CASE("Enhanced conventional P25 refreshes only the radio keying up on its affiliated group",
     "[p25][host][rf][aff-timeout]")
@@ -1332,7 +1569,7 @@ TEST_CASE("P25 orphaned MFID transactions expire without changing legacy fallbac
     HostTestHooks::p25StoreMFId(*harness.m_control, srcId, dstId, lco, 0xA4U, 1U);
     REQUIRE(HostTestHooks::p25HasMFIdTransaction(*harness.m_control, srcId, dstId, lco));
 
-    HostTestHooks::p25ClockU2U(*harness.m_control, 2000U);
+    HostTestHooks::p25ClockControl(*harness.m_control, 2000U);
 
     CHECK_FALSE(HostTestHooks::p25HasMFIdTransaction(*harness.m_control, srcId, dstId, lco));
     CHECK(HostTestHooks::p25TransactionMFId(*harness.m_control, srcId, dstId, lco,
@@ -1555,7 +1792,7 @@ TEST_CASE("P25 unit-to-unit availability transaction expires before a late respo
     REQUIRE(HostTestHooks::p25ProcessRawTSBK(*harness.m_control, raw));
     REQUIRE(HostTestHooks::p25PendingU2UCount(*harness.m_control) == 1U);
 
-    HostTestHooks::p25ClockU2U(*harness.m_control, 16000U);
+    HostTestHooks::p25ClockControl(*harness.m_control, 16000U);
     REQUIRE(HostTestHooks::p25PendingU2UCount(*harness.m_control) == 0U);
 
     buildUUAnswerResponse(called, caller, p25::defines::ResponseCode::ANS_PROCEED, raw);

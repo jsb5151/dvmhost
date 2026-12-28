@@ -154,6 +154,7 @@ const uint32_t GRANT_TIMER_TIMEOUT = 15U;
 const uint32_t U2U_AVAILABILITY_TIMER_TIMEOUT = 15U;
 const uint32_t GROUP_AFF_QUERY_TIMER_TIMEOUT = 4U;
 const uint8_t GROUP_AFF_QUERY_MAX_RETRIES = 4U;
+const uint32_t GROUP_AFF_QUERY_SCAN_MS = 250U;
 const uint8_t CONV_FALLBACK_PACKET_DELAY = 8U;
 
 // ---------------------------------------------------------------------------
@@ -823,7 +824,8 @@ bool ControlSignaling::process(uint8_t* data, uint32_t len, std::unique_ptr<lc::
                         tsbk->toString(true).c_str(), srcId, dstId, isp->getAnnounceGroup());
                 }
 
-                // look for a pending group affiliation query transaction for this source ID
+                // Serialize the response with manual requests and the control clock.
+                std::lock_guard<std::mutex> guard(m_groupAffQueryMutex);
                 auto query = m_groupAffQueryTransactions.find(srcId);
                 if (query == m_groupAffQueryTransactions.end()) {
                     LogWarning(LOG_RF, P25_TSDU_STR ", unsolicited group affiliation query response, srcId = %u", srcId);
@@ -831,8 +833,20 @@ bool ControlSignaling::process(uint8_t* data, uint32_t len, std::unique_ptr<lc::
                     return false;
                 }
 
+                const bool automatic = query->second.automatic;
                 m_groupAffQueryTransactions.erase(query);
-                clearMFId(WUID_FNE, srcId, TSBKO::OSP_GRP_AFF_Q);
+                if (automatic) {
+                    // A late reply for a previous group must not force a new registration.
+                    const auto previous = m_queriedGroups.find(srcId);
+                    if (previous == m_queriedGroups.end() || !m_p25->m_affiliations->isUnitReg(srcId) ||
+                        !m_p25->m_affiliations->isGroupAff(srcId, previous->second)) {
+                        m_queriedGroups.erase(srcId);
+                        break;
+                    }
+                }
+                else {
+                    clearMFId(WUID_FNE, srcId, TSBKO::OSP_GRP_AFF_Q);
+                }
 
                 // preserve the normal affiliation path's null-group exception
                 if (dstId != 0U) {
@@ -860,6 +874,7 @@ bool ControlSignaling::process(uint8_t* data, uint32_t len, std::unique_ptr<lc::
                 writeRF_TSDU_ACK_FNE(srcId, TSBKO::ISP_GRP_AFF_Q_RSP, false, true);
 
                 m_p25->m_affiliations->touchUnitReg(srcId);
+                m_queriedGroups.erase(srcId);
 
                 ::ActivityLogEx(LOG_P25, true, "group affiliation query response from %u to %s %u", srcId, "TG ", dstId);
             }
@@ -1607,6 +1622,7 @@ void ControlSignaling::writeRF_TSDU_Grp_Aff_Q(uint32_t dstId)
         return;
     }
 
+    std::lock_guard<std::mutex> guard(m_groupAffQueryMutex);
     m_groupAffQueryTransactions.erase(dstId);
     clearMFId(WUID_FNE, dstId, TSBKO::OSP_GRP_AFF_Q);
     const uint8_t transactionMFId = m_lastMFID;
@@ -1618,19 +1634,21 @@ void ControlSignaling::writeRF_TSDU_Grp_Aff_Q(uint32_t dstId)
 
 /* Emits a group affiliation query without changing transaction state. */
 
-void ControlSignaling::writeRF_TSDU_Grp_Aff_Q_Once(uint32_t dstId)
+void ControlSignaling::writeRF_TSDU_Grp_Aff_Q_Once(uint32_t dstId, bool automatic)
 {
     std::unique_ptr<OSP_GRP_AFF_Q> osp = std::make_unique<OSP_GRP_AFF_Q>();
     osp->setSrcId(WUID_FNE);
     osp->setDstId(dstId);
 
-    const bool retainedMFId = hasMFIdTransaction(WUID_FNE, dstId, TSBKO::OSP_GRP_AFF_Q);
-    const uint8_t mfId = transactionMFId(WUID_FNE, dstId, TSBKO::OSP_GRP_AFF_Q, m_lastMFID);
-    if (mfId != MFG_STANDARD) {
+    // Automatic queries and retries must neither inherit nor consume a manual MFID.
+    if (automatic) {
+        osp->setMFId(MFG_STANDARD);
+    }
+    else {
+        const uint8_t mfId = transactionMFId(WUID_FNE, dstId, TSBKO::OSP_GRP_AFF_Q, m_lastMFID);
         osp->setMFId(mfId);
-        if (!retainedMFId) {
+        if (!hasMFIdTransaction(WUID_FNE, dstId, TSBKO::OSP_GRP_AFF_Q))
             m_lastMFID = MFG_STANDARD;
-        }
     }
 
     VERBOSE_LOG_TSBK_DST(osp->toString(), dstId);
@@ -1783,7 +1801,7 @@ ControlSignaling::~ControlSignaling()
     delete[] m_rfMBF;
 }
 
-/* Updates and expires pending unit-to-unit availability transactions. */
+/* Updates control transactions and automatic affiliation queries. */
 
 void ControlSignaling::clock(uint32_t ms)
 {
@@ -1812,25 +1830,7 @@ void ControlSignaling::clock(uint32_t ms)
         }
     }
 
-    // TIA-102.AABD-B 6.7.3 permits the RFSS to repeat the query while waiting
-    // for the response. Nretry is four per Table 17-1.
-    for (auto it = m_groupAffQueryTransactions.begin(); it != m_groupAffQueryTransactions.end(); ) {
-        it->second.responseTimer.clock(ms);
-        if (it->second.responseTimer.isRunning() && it->second.responseTimer.hasExpired()) {
-            if (it->second.retries >= GROUP_AFF_QUERY_MAX_RETRIES) {
-                LogWarning(LOG_RF, P25_TSDU_STR ", group affiliation query response expired, dstId = %u", it->first);
-                clearMFId(WUID_FNE, it->first, TSBKO::OSP_GRP_AFF_Q);
-                it = m_groupAffQueryTransactions.erase(it);
-                continue;
-            }
-
-            ++it->second.retries;
-            writeRF_TSDU_Grp_Aff_Q_Once(it->first);
-            it->second.responseTimer.start();
-        }
-
-        ++it;
-    }
+    clockGroupAffQueries(ms);
 
     // Expire orphaned MFID records only after their owning procedures have
     // had the opportunity to emit a final response using the retained value.
@@ -1840,6 +1840,91 @@ void ControlSignaling::clock(uint32_t ms)
             it = m_mfIdTransactions.erase(it);
         else
             ++it;
+    }
+}
+
+/* Run on the signalling clock so the site timer thread never queues RF messages. */
+
+void ControlSignaling::clockGroupAffQueries(uint32_t ms)
+{
+    std::lock_guard<std::mutex> guard(m_groupAffQueryMutex);
+    bool sendSlot = false;
+    std::unordered_map<uint32_t, uint32_t> due;
+    if (m_grpAffQueryLeadSeconds > 0U) {
+        m_grpAffQueryScan.clock(ms);
+        if (!m_grpAffQueryScan.isRunning() || m_grpAffQueryScan.hasExpired()) {
+            m_grpAffQueryScan.start(0U, GROUP_AFF_QUERY_SCAN_MS);
+            due = m_p25->m_affiliations->groupAffQueryCandidates(m_grpAffQueryLeadSeconds);
+            sendSlot = !m_p25->isBusy();
+
+            // Keep the suppression record past the last retry, until the timers
+            // refresh, the group changes, or the subscriber expires.
+            for (auto it = m_queriedGroups.begin(); it != m_queriedGroups.end(); ) {
+                const auto group = due.find(it->first);
+                if (group != due.end() && group->second == it->second) {
+                    ++it;
+                    continue;
+                }
+                const auto pending = m_groupAffQueryTransactions.find(it->first);
+                if (pending != m_groupAffQueryTransactions.end() && pending->second.automatic)
+                    m_groupAffQueryTransactions.erase(pending);
+                it = m_queriedGroups.erase(it);
+            }
+        }
+    }
+
+    // New requests and retries share one transmission slot per scan. Allow
+    // radios on traffic channels to return to the control channel first.
+    const auto available = [this](uint32_t rid, uint32_t group) {
+        auto* affiliations = m_p25->m_affiliations;
+        return !affiliations->isGranted(group) && affiliations->isGroup(rid) &&
+            affiliations->getGrantedBySrcId(rid) == 0U;
+    };
+
+    // TIA-102.AABD-B 6.7.3 permits the RFSS to repeat the query while waiting
+    // for the response. Nretry is four per Table 17-1.
+    for (auto it = m_groupAffQueryTransactions.begin(); it != m_groupAffQueryTransactions.end(); ) {
+        it->second.responseTimer.clock(ms);
+        if (it->second.responseTimer.isRunning() && it->second.responseTimer.hasExpired()) {
+            if (it->second.retries >= GROUP_AFF_QUERY_MAX_RETRIES) {
+                LogWarning(LOG_RF, P25_TSDU_STR ", group affiliation query response expired, dstId = %u", it->first);
+                if (!it->second.automatic)
+                    clearMFId(WUID_FNE, it->first, TSBKO::OSP_GRP_AFF_Q);
+                it = m_groupAffQueryTransactions.erase(it);
+                continue;
+            }
+
+            if (it->second.automatic) {
+                const auto group = due.find(it->first);
+                if (!sendSlot || group == due.end() || !available(it->first, group->second)) {
+                    ++it;
+                    continue;
+                }
+                sendSlot = false;
+            }
+            ++it->second.retries;
+            writeRF_TSDU_Grp_Aff_Q_Once(it->first, it->second.automatic);
+            it->second.responseTimer.start();
+        }
+
+        ++it;
+    }
+
+    // Stagger requests to avoid a burst when many radios registered together.
+    // A pending manual query also covers this expiry window.
+    for (const auto& entry : due) {
+        const uint32_t rid = entry.first;
+        if (m_queriedGroups.count(rid) != 0U)
+            continue;
+        if (m_groupAffQueryTransactions.count(rid) == 0U) {
+            if (!sendSlot || !available(rid, entry.second))
+                continue;
+
+            m_groupAffQueryTransactions.emplace(rid, GroupAffQueryTransaction(GROUP_AFF_QUERY_TIMER_TIMEOUT, true));
+            writeRF_TSDU_Grp_Aff_Q_Once(rid, true);
+            sendSlot = false;
+        }
+        m_queriedGroups.emplace(rid, entry.second);
     }
 }
 
@@ -1855,6 +1940,9 @@ void ControlSignaling::resetU2UAvailabilityTransactions()
 
 void ControlSignaling::resetGroupAffQueryTransactions()
 {
+    std::lock_guard<std::mutex> guard(m_groupAffQueryMutex);
+    m_queriedGroups.clear();
+    m_grpAffQueryScan.stop();
     m_groupAffQueryTransactions.clear();
     clearMFIds(TSBKO::OSP_GRP_AFF_Q);
 }

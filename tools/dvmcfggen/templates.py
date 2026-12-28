@@ -155,6 +155,8 @@ def get_minimal_fallback_config() -> Dict[str, Any]:
             'p25': {
                 'enable': True,
                 'grpAffTimeoutMinutes': 720,
+                'autoGroupAffQuery': False,
+                'grpAffQueryLeadSeconds': 60,
                 'control': {
                     'enable': True,
                     'dedicated': False

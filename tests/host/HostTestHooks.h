@@ -408,11 +408,11 @@ public:
      */
     static size_t p25PendingU2UCount(const p25::Control& control);
     /**
-     * @brief Advances P25 U2U availability transaction timers.
+     * @brief Advances P25 control signalling timers.
      * @param control P25 control instance.
      * @param ms Elapsed milliseconds.
      */
-    static void p25ClockU2U(p25::Control& control, uint32_t ms);
+    static void p25ClockControl(p25::Control& control, uint32_t ms);
     /**
      * @brief Sets whether P25 SNDCP support is enabled.
      * @param control P25 control instance.

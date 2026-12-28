@@ -29,6 +29,7 @@ using namespace p25;
 
 #include <cassert>
 #include <cstring>
+#include <sstream>
 
 // ---------------------------------------------------------------------------
 //  Constants
@@ -398,6 +399,20 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, const :
     }
 
     m_ackTSBKRequests = control["ackRequests"].as<bool>(true);
+    m_control->m_grpAffQueryLeadSeconds = 0U;
+    if (m_enableControl && m_duplex && p25Protocol["autoGroupAffQuery"].as<bool>(false)) {
+        const yaml::Node& lead = p25Protocol["grpAffQueryLeadSeconds"];
+        m_control->m_grpAffQueryLeadSeconds = 60U;
+        if (!lead.isNone()) {
+            std::istringstream value(lead.as<std::string>());
+            int32_t seconds;
+            if (!(value >> seconds) || !value.eof() || seconds <= 0)
+                LogWarning(LOG_P25, "grpAffQueryLeadSeconds must be a positive whole number, defaulting to 60 seconds.");
+            else
+                m_control->m_grpAffQueryLeadSeconds = static_cast<uint32_t>(seconds);
+        }
+    }
+
     m_allowRFGrantTGSteering = control["allowRFGrantTGSteering"].as<bool>(false);
     if (m_allowRFGrantTGSteering && (!m_enableControl || m_dedicatedControl)) {
         LogWarning(LOG_P25, "RF grant talkgroup steering requires non-dedicated control; disabling it.");
@@ -581,6 +596,8 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, const :
 
         if (m_enableControl) {
             LogInfo("    Ack Requests: %s", m_ackTSBKRequests ? "yes" : "no");
+            if (m_control->m_grpAffQueryLeadSeconds > 0U)
+                LogInfo("    Automatic group affiliation queries: %u seconds before expiry", m_control->m_grpAffQueryLeadSeconds);
             if (m_control->m_disableGrantSrcIdCheck) {
                 LogInfo("    Disable Grant Source ID Check: yes");
             }

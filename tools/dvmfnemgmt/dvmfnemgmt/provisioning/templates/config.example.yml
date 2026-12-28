@@ -327,7 +327,12 @@ protocols:
         grpAffTimeoutMinutes: 720
         # Disable idle group affiliation expiry regardless of grpAffTimeoutMinutes.
         disableGrpAffTimeout: false
-        # Flag indicating automated 12-hour idle unit registration timeout is disabled.
+        # Query registered, affiliated radios before WUID or group expiry. Requires P25 control
+        #   signalling on a duplex Host. Disabled by default. Restart the Host to apply.
+        autoGroupAffQuery: false
+        # Lead time in whole seconds (positive, default 60), capped at half of each timeout.
+        grpAffQueryLeadSeconds: 60
+        # Flag indicating the WUID validity timeout is disabled.
         disableUnitRegTimeout: false
         # Flag indicating the host requires LLA verification before allowing unit registration.
         requireLLAForReg: false

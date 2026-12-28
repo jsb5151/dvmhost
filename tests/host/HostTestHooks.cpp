@@ -614,9 +614,9 @@ size_t HostTestHooks::p25PendingU2UCount(const p25::Control& control)
     return control.m_control->m_u2uAvailabilityTransactions.size();
 }
 
-/* Advances P25 U2U availability transaction timers. */
+/* Advances P25 control signalling timers. */
 
-void HostTestHooks::p25ClockU2U(p25::Control& control, uint32_t ms)
+void HostTestHooks::p25ClockControl(p25::Control& control, uint32_t ms)
 {
     control.m_control->clock(ms);
 }

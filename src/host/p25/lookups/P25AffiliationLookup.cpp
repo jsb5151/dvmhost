@@ -12,6 +12,7 @@
 #include "p25/Control.h"
 
 #include <algorithm>
+#include <mutex>
 
 using namespace p25::lookups;
 
@@ -30,6 +31,40 @@ P25AffiliationLookup::P25AffiliationLookup(Control* p25, ::lookups::ChannelLooku
 /* Finalizes a instance of the P25AffiliationLookup class. */
 
 P25AffiliationLookup::~P25AffiliationLookup() = default;
+
+/* Snapshot the two site timers together. Do not transmit while holding lookup locks. */
+
+std::unordered_map<uint32_t, uint32_t> P25AffiliationLookup::groupAffQueryCandidates(uint32_t leadSeconds) const
+{
+    std::unordered_map<uint32_t, uint32_t> candidates;
+    if (leadSeconds == 0U || (m_disableUnitRegTimeout && m_disableGrpAffTimeout))
+        return candidates;
+
+    const auto due = [leadSeconds](const Timer& timer) {
+        const uint32_t timeout = timer.getTimeout();
+        // A lead as long as the timeout would query again immediately after each reply.
+        const uint32_t lead = std::min(leadSeconds, timeout / 2U);
+        return timer.isRunning() && !timer.hasExpired() && timer.getTimer() >= timeout - lead;
+    };
+
+    std::lock_guard<std::mutex> guard(m_mutex);
+    m_unitRegTable.lock(false);
+    m_grpAffTable.lock(false);
+    for (const uint32_t srcId : m_unitRegTable) {
+        const auto group = m_grpAffTable.find(srcId);
+        if (srcId == 0U || srcId >= defines::WUID_FNE || group == m_grpAffTable.end())
+            continue;
+
+        const auto regTimer = m_unitRegTimers.find(srcId);
+        const auto affTimer = m_grpAffTimers.find(srcId);
+        if ((!m_disableUnitRegTimeout && regTimer != m_unitRegTimers.end() && due(regTimer->second)) ||
+            (!m_disableGrpAffTimeout && affTimer != m_grpAffTimers.end() && due(affTimer->second)))
+            candidates.emplace(srcId, group->second);
+    }
+    m_grpAffTable.unlock();
+    m_unitRegTable.unlock();
+    return candidates;
+}
 
 /* Produces the stable unordered key for a private-call RID pair. */
 

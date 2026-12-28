@@ -61,6 +61,13 @@ namespace p25
     
             /** @name Group Affiliations */
             /**
+             * @brief Collects registered radios with an affiliation and a timer approaching expiry.
+             * @param leadSeconds Seconds before expiry to query.
+             * @returns Map of radio IDs to their current working groups.
+             */
+            std::unordered_map<uint32_t, uint32_t> groupAffQueryCandidates(uint32_t leadSeconds) const;
+
+            /**
              * @brief Helper to release group affiliations.
              * @param dstId Talkgroup ID.
              * @param releaseAll Flag indicating all affiliations should be released.

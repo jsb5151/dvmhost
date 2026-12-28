@@ -27,6 +27,7 @@
 
 #include <cstdio>
 #include <string>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
@@ -237,14 +238,17 @@ namespace p25
              * @ingroup host_p25
              */
             struct GroupAffQueryTransaction {
+                bool automatic;                 //!< Scheduled by the Host with standard MFID.
                 uint8_t retries;                //!< Number of retransmissions already sent.
                 Timer responseTimer;            //!< TACK response timer.
 
                 /**
                  * @brief Initializes a pending group-affiliation query transaction.
                  * @param timeoutSeconds Response timeout in seconds.
+                 * @param scheduled True for an automatic query.
                  */
-                explicit GroupAffQueryTransaction(uint32_t timeoutSeconds) :
+                explicit GroupAffQueryTransaction(uint32_t timeoutSeconds, bool scheduled = false) :
+                    automatic(scheduled),
                     retries(0U),
                     responseTimer(1000U, timeoutSeconds)
                 {
@@ -286,7 +290,11 @@ namespace p25
             bool m_telephoneInterconnect;
             std::unordered_set<uint32_t> m_telIntGrants;
             std::unordered_map<uint64_t, U2UAvailabilityTransaction> m_u2uAvailabilityTransactions;
+            std::mutex m_groupAffQueryMutex;
             std::unordered_map<uint32_t, GroupAffQueryTransaction> m_groupAffQueryTransactions;
+            uint32_t m_grpAffQueryLeadSeconds = 0U;
+            Timer m_grpAffQueryScan;
+            std::unordered_map<uint32_t, uint32_t> m_queriedGroups;
             std::unordered_map<uint64_t, MFIdTransaction> m_mfIdTransactions;
 
             uint8_t m_convFallbackPacketDelay;
@@ -326,7 +334,13 @@ namespace p25
             virtual ~ControlSignaling();
 
             /**
-             * @brief Updates and expires pending unit-to-unit availability transactions.
+             * @brief Schedules a single query for each approaching expiry.
+             * @param ms Elapsed milliseconds.
+             */
+            void clockGroupAffQueries(uint32_t ms);
+
+            /**
+             * @brief Updates control transactions and automatic affiliation queries.
              * @param ms Elapsed milliseconds.
              */
             void clock(uint32_t ms);
@@ -477,8 +491,9 @@ namespace p25
             /**
              * @brief Emits a group-affiliation query without changing transaction state.
              * @param dstId Destination Radio ID.
+             * @param automatic Force standard MFID independently of manual command state.
              */
-            void writeRF_TSDU_Grp_Aff_Q_Once(uint32_t dstId);
+            void writeRF_TSDU_Grp_Aff_Q_Once(uint32_t dstId, bool automatic = false);
             /**
              * @brief Helper to write a deny packet.
              * @param srcId Source Radio ID.
