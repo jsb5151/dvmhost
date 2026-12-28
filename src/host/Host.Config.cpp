@@ -22,6 +22,45 @@ using namespace network;
 using namespace modem;
 using namespace lookups;
 
+#include <sstream>
+
+// ---------------------------------------------------------------------------
+//  Public Class Members
+// ---------------------------------------------------------------------------
+
+/* Configures the protocol's idle group affiliation timer and peer notification. */
+
+uint32_t Host::configureGrpAffTimeout(yaml::Node& protocol, AffiliationLookup& affiliations,
+    Network* network, bool controlEnabled)
+{
+    const yaml::Node& timeout = protocol["grpAffTimeoutMinutes"];
+    // Older configurations only advanced timers on control channels.
+    const bool disabled = protocol["disableGrpAffTimeout"].as<bool>(false) || (!controlEnabled && timeout.isNone());
+    affiliations.setDisableGrpAffTimeout(disabled);
+    if (disabled)
+        return 0U;
+
+    uint32_t minutes = AffiliationLookup::DEFAULT_GRP_AFF_TIMEOUT_MINUTES;
+    if (!timeout.isNone()) {
+        // Timer stores milliseconds in 32 bits and starts at tick one.
+        const uint32_t maxMinutes = (UINT32_MAX - 1U) / 60000U;
+        std::istringstream value(timeout.as<std::string>());
+        int64_t configured;
+        if (!(value >> configured) || !value.eof() || configured < 1 || configured > maxMinutes) {
+            LogWarning(LOG_HOST, "grpAffTimeoutMinutes must be between 1 and %u, defaulting to %u", maxMinutes, minutes);
+        } else {
+            minutes = static_cast<uint32_t>(configured);
+        }
+    }
+
+    affiliations.setGrpAffTimeout(minutes * 60U);
+    affiliations.setGrpAffTimeoutCallback([network](uint32_t srcId) {
+        if (network != nullptr)
+            network->announceGroupAffiliationRemoval(srcId);
+    });
+    return minutes;
+}
+
 // ---------------------------------------------------------------------------
 //  Private Class Members
 // ---------------------------------------------------------------------------

@@ -672,6 +672,26 @@ public:
     p25::Control* m_control;
 };
 
+TEST_CASE("P25 validates group affiliation minutes and preserves the control channel default", "[p25][host][aff-timeout]")
+{
+    const std::string value = GENERATE("", "0", "-1", "1.5", "71582", "71583", "4294967297");
+    CAPTURE(value);
+    P25HostHarness harness;
+    yaml::Node conf;
+    conf["protocols"]["p25"]["control"]["enable"] = "true";
+    if (!value.empty())
+        conf["protocols"]["p25"]["grpAffTimeoutMinutes"] = value;
+    harness.m_control->setOptions(conf, "TEST", lookups::VoiceChData(), 1U, 1U, 1U, 1U, 1U, 1U, false);
+
+    const uint32_t minutes = value == "71582" ? 71582U : 720U;
+    auto* affiliations = harness.m_control->affiliations();
+    affiliations->groupAff(1001U, 2001U);
+    harness.m_control->clockSiteData(minutes * 60000U - 1U);
+    REQUIRE(affiliations->isGroupAff(1001U, 2001U));
+    harness.m_control->clockSiteData(1U);
+    REQUIRE_FALSE(affiliations->isGroupAff(1001U, 2001U));
+}
+
 TEST_CASE("P25 Harris radio aliases preserve scheduled link control", "[p25][host][radio-alias][harris]")
 {
     P25HostHarness harness(true, false, 0U, 1U, false, false, true);

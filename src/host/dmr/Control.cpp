@@ -295,9 +295,7 @@ void Control::setOptions(yaml::Node& conf, ::lookups::VoiceChData controlChData,
     m_slot1->setNotifyCC(notifyCC);
     m_slot2->setNotifyCC(notifyCC);
 
-    bool disableGrpAffTimeout = dmrProtocol["disableGrpAffTimeout"].as<bool>(false);
-    m_slot1->s_affiliations->setDisableGrpAffTimeout(disableGrpAffTimeout);
-    m_slot2->s_affiliations->setDisableGrpAffTimeout(disableGrpAffTimeout);
+    const uint32_t grpAffTimeoutMinutes = Host::configureGrpAffTimeout(dmrProtocol, *Slot::s_affiliations, m_network, m_enableTSCC);
     bool disableUnitRegTimeout = dmrProtocol["disableUnitRegTimeout"].as<bool>(false);
     m_slot1->s_affiliations->setDisableUnitRegTimeout(disableUnitRegTimeout);
     m_slot2->s_affiliations->setDisableUnitRegTimeout(disableUnitRegTimeout);
@@ -369,8 +367,10 @@ void Control::setOptions(yaml::Node& conf, ::lookups::VoiceChData controlChData,
             LogInfo("    Default Network Idle Talkgroup: %u", defaultNetIdleTalkgroup);
         }
 
-        if (disableGrpAffTimeout) {
+        if (grpAffTimeoutMinutes == 0U) {
             LogInfo("    Disable Group Affiliation Timeout: yes");
+        } else {
+            LogInfo("    Group Affiliation Timeout: %u minutes", grpAffTimeoutMinutes);
         }
 
         if (disableUnitRegTimeout) {
@@ -556,6 +556,10 @@ void Control::clock()
 
 void Control::clockSiteData(uint32_t ms)
 {
+    // Both slots share a lookup. The TSCC slot clocks it when enabled.
+    if (!m_enableTSCC)
+        Slot::s_affiliations->clockGroupAffiliations(ms);
+
     m_slot1->clockSiteData(ms);
     m_slot2->clockSiteData(ms);
 }

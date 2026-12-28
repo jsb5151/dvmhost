@@ -343,8 +343,7 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, lookups
 
     m_controlChData = controlChData;
 
-    bool disableGrpAffTimeout = nxdnProtocol["disableGrpAffTimeout"].as<bool>(false);
-    m_affiliations->setDisableGrpAffTimeout(disableGrpAffTimeout);
+    const uint32_t grpAffTimeoutMinutes = Host::configureGrpAffTimeout(nxdnProtocol, *m_affiliations, m_network, m_enableControl);
     bool disableUnitRegTimeout = nxdnProtocol["disableUnitRegTimeout"].as<bool>(false);
     m_affiliations->setDisableUnitRegTimeout(disableUnitRegTimeout);
 
@@ -420,8 +419,10 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, lookups
         LogInfo("    Verify Affiliation: %s", m_control->m_verifyAff ? "yes" : "no");
         LogInfo("    Verify Registration: %s", m_control->m_verifyReg ? "yes" : "no");
 
-        if (disableGrpAffTimeout) {
+        if (grpAffTimeoutMinutes == 0U) {
             LogInfo("    Disable Group Affiliation Timeout: yes");
+        } else {
+            LogInfo("    Group Affiliation Timeout: %u minutes", grpAffTimeoutMinutes);
         }
 
         if (disableUnitRegTimeout) {
@@ -898,6 +899,8 @@ void Control::clockSiteData(uint32_t ms)
     if (m_enableControl) {
         // clock all the grant timers
         m_affiliations->clock(ms);
+    } else {
+        m_affiliations->clockGroupAffiliations(ms);
     }
 }
 

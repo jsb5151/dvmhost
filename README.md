@@ -180,6 +180,14 @@ The following setups assume the host is compiled with the setup TUI mode (if ava
 4. After altering settings, use the "File" menu, "Save Settings" menu option to save the desired configuration.
 5. Quit setup mode (some settings changes require a restart of the software to be effective) using, "File" menu, "Quit".
 
+### Group affiliation timeout
+
+Set `grpAffTimeoutMinutes` under `protocols.dmr`, `protocols.p25`, or `protocols.nxdn` on the Host and restart it. For example, `grpAffTimeoutMinutes: 30` expires idle group affiliations after 30 minutes and reports each removal to the FNE. Valid values are whole minutes from 1 to 71,582. Invalid values fall back to 720 minutes (12 hours).
+
+With a control channel, omitting the setting keeps the 12-hour default. Without a control channel, the Host only expires locally tracked group affiliations when you specify this setting. `disableGrpAffTimeout: true` overrides it. Unit deregistration can still remove an affiliation earlier, including when P25 WUID validity expires.
+
+The FNE controls traffic delivery separately. By default, `master.allowConvSiteAffOverride: true` lets conventional peers receive traffic even after their last affiliation expires. For affiliation-based routing, set that flag to `false` and review the talkgroup's [affiliation and always-send rules](docs/data-files/talkgroup-rules.md).
+
 ### (Air Interface) Transmit Calibration (using setup TUI, if available)
 
 1. Start `dvmhost` as follows: `/path/to/dvmhost -c /path/to/config.yml --setup`. This will start the dvmhost setup TUI mode. The best way to calibrate the DVM is to use a radio from which you can receive and transmit the appropriate test patterns (for example using ASTRO25 Tuner and an XTS radio to use the "Bit Error Rate" functions under Performance Testing).

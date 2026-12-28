@@ -218,7 +218,10 @@ protocols:
         dumpCsbkData: false
         # Flag indicating unit registration will be verified after some operations.
         verifyReg: false
-        # Flag indicating automated 12-hour idle group affiliation timeout is disabled.
+        # Idle group affiliation timeout in minutes (1-71582, default 720). Restart the Host to apply.
+        #   Without a control channel, set this key to enable expiry of locally tracked affiliations.
+        grpAffTimeoutMinutes: 720
+        # Disable idle group affiliation expiry regardless of grpAffTimeoutMinutes.
         disableGrpAffTimeout: false
         # Flag indicating automated 12-hour idle unit registration timeout is disabled.
         disableUnitRegTimeout: false
@@ -319,7 +322,10 @@ protocols:
         verifyAff: false
         # Flag indicating the host should verify unit registration.
         verifyReg: false
-        # Flag indicating automated 12-hour idle group affiliation timeout is disabled.
+        # Idle group affiliation timeout in minutes (1-71582, default 720). Restart the Host to apply.
+        #   Without a control channel, set this key to enable expiry of locally tracked affiliations.
+        grpAffTimeoutMinutes: 720
+        # Disable idle group affiliation expiry regardless of grpAffTimeoutMinutes.
         disableGrpAffTimeout: false
         # Flag indicating automated 12-hour idle unit registration timeout is disabled.
         disableUnitRegTimeout: false
@@ -396,7 +402,10 @@ protocols:
         verifyAff: false
         # Flag indicating the host should verify unit registration.
         verifyReg: false
-        # Flag indicating automated 12-hour idle group affiliation timeout is disabled.
+        # Idle group affiliation timeout in minutes (1-71582, default 720). Restart the Host to apply.
+        #   Without a control channel, set this key to enable expiry of locally tracked affiliations.
+        grpAffTimeoutMinutes: 720
+        # Disable idle group affiliation expiry regardless of grpAffTimeoutMinutes.
         disableGrpAffTimeout: false
         # Flag indicating automated 12-hour idle unit registration timeout is disabled.
         disableUnitRegTimeout: false

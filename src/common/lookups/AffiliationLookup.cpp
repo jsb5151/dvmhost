@@ -19,7 +19,6 @@ using namespace lookups;
 // ---------------------------------------------------------------------------
 
 const uint32_t UNIT_REG_TIMEOUT = 43200U; // 12 hours
-const uint32_t GRP_AFF_TIMEOUT = 43200U; // 12 hours
 
 // ---------------------------------------------------------------------------
 //  Public Class Members
@@ -40,12 +39,14 @@ AffiliationLookup::AffiliationLookup(const std::string name, ChannelLookup* chan
     m_grantTimers(),
     m_grantCallTimers(),
     m_releaseGrant(nullptr),
+    m_grpAffExpired(nullptr),
     m_unitDereg(nullptr),
     m_name(),
     m_chLookup(channelLookup),
     m_disableUnitRegTimeout(false),
     m_disableGrpAffTimeout(false),
     m_unitRegTimeout(UNIT_REG_TIMEOUT),
+    m_grpAffTimeout(DEFAULT_GRP_AFF_TIMEOUT_MINUTES * 60U),
     m_verbose(verbose)
 {
     m_name = name;
@@ -264,7 +265,7 @@ void AffiliationLookup::groupAff(uint32_t srcId, uint32_t dstId)
         // update dynamic affiliation table
         m_grpAffTable[srcId] = dstId;
 
-        m_grpAffTimers[srcId] = Timer(1000U, GRP_AFF_TIMEOUT);
+        m_grpAffTimers[srcId] = Timer(1000U, m_grpAffTimeout);
         m_grpAffTimers[srcId].start();
 
         if (m_verbose) {
@@ -356,7 +357,7 @@ void AffiliationLookup::replaceGroupAffiliations(const std::unordered_map<uint32
             replacementTimers.emplace(affiliation.first, currentTimer->second);
         }
         else {
-            Timer timer(1000U, GRP_AFF_TIMEOUT);
+            Timer timer(1000U, m_grpAffTimeout);
             timer.start();
             replacementTimers.emplace(affiliation.first, timer);
         }
@@ -797,30 +798,7 @@ void AffiliationLookup::clock(uint32_t ms)
         releaseGrant(dstId, false);
     }
 
-    if (!m_disableGrpAffTimeout) {
-        m_grpAffTable.spinlock();
-
-        // clock all the group affiliation timers
-        m_grpAffTable.lock(false);
-        std::vector<uint32_t> affsToRel = std::vector<uint32_t>();
-        for (auto entry : m_grpAffTable) {
-            uint32_t srcId = entry.first;
-            auto it = m_grpAffTimers.find(srcId);
-            if (it != m_grpAffTimers.end()) {
-                it->second.clock(ms);
-                if (it->second.isRunning() && it->second.hasExpired()) {
-                    affsToRel.push_back(srcId);
-                }
-            }
-        }
-        m_grpAffTable.unlock();
-
-        // release group affiliations that have timed out
-        for (uint32_t srcId : affsToRel) {
-            LogWarning(LOG_HOST, "%s, clearing stale group affiliation, srcId = %u", m_name.c_str(), srcId);
-            groupUnaff(srcId);
-        }
-    }
+    clockGroupAffiliations(ms);
 
     if (!m_disableUnitRegTimeout) {
         m_unitRegTable.spinlock();
@@ -843,6 +821,37 @@ void AffiliationLookup::clock(uint32_t ms)
         for (uint32_t srcId : unitsToDereg) {
             LogWarning(LOG_HOST, "%s, clearing stale unit deregistration, srcId = %u", m_name.c_str(), srcId);
             unitDereg(srcId, true);
+        }
+    }
+}
+
+/* Advances the idle group affiliation timers. */
+
+void AffiliationLookup::clockGroupAffiliations(uint32_t ms)
+{
+    if (!m_disableGrpAffTimeout) {
+        m_grpAffTable.spinlock();
+
+        // clock all the group affiliation timers
+        m_grpAffTable.lock(false);
+        std::vector<uint32_t> affsToRel = std::vector<uint32_t>();
+        for (auto entry : m_grpAffTable) {
+            uint32_t srcId = entry.first;
+            auto it = m_grpAffTimers.find(srcId);
+            if (it != m_grpAffTimers.end()) {
+                it->second.clock(ms);
+                if (it->second.isRunning() && it->second.hasExpired()) {
+                    affsToRel.push_back(srcId);
+                }
+            }
+        }
+        m_grpAffTable.unlock();
+
+        // release group affiliations that have timed out
+        for (uint32_t srcId : affsToRel) {
+            LogWarning(LOG_HOST, "%s, clearing stale group affiliation, srcId = %u", m_name.c_str(), srcId);
+            if (groupUnaff(srcId) && m_grpAffExpired != nullptr)
+                m_grpAffExpired(srcId);
         }
     }
 }

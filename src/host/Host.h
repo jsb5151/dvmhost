@@ -97,6 +97,17 @@ public:
     int run();
 
     /**
+     * @brief Configures idle group affiliation expiry for one Host protocol.
+     * @param protocol Protocol configuration section.
+     * @param affiliations Lookup owned by the protocol controller.
+     * @param network Network to notify on expiry, or nullptr for standalone operation.
+     * @param controlEnabled True if a control channel already clocks affiliations.
+     * @returns Effective timeout in minutes, or zero if disabled.
+     */
+    static uint32_t configureGrpAffTimeout(yaml::Node& protocol, lookups::AffiliationLookup& affiliations,
+        network::Network* network, bool controlEnabled);
+
+    /**
      * @brief Gets the RF channel lookup class.
      * @returns lookups::ChannelLookup* RF channel lookup.
      */

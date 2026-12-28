@@ -146,6 +146,7 @@ def get_minimal_fallback_config() -> Dict[str, Any]:
         'protocols': {
             'dmr': {
                 'enable': True,
+                'grpAffTimeoutMinutes': 720,
                 'control': {
                     'enable': True,
                     'dedicated': False
@@ -153,6 +154,7 @@ def get_minimal_fallback_config() -> Dict[str, Any]:
             },
             'p25': {
                 'enable': True,
+                'grpAffTimeoutMinutes': 720,
                 'control': {
                     'enable': True,
                     'dedicated': False
@@ -160,6 +162,7 @@ def get_minimal_fallback_config() -> Dict[str, Any]:
             },
             'nxdn': {
                 'enable': False,
+                'grpAffTimeoutMinutes': 720,
                 'control': {
                     'enable': False,
                     'dedicated': False

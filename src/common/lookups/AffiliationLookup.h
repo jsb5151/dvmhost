@@ -281,6 +281,11 @@ namespace lookups
          * @param ms Number of milliseconds.
          */
         void clock(uint32_t ms);
+        /**
+         * @brief Advances only idle group affiliations on sites without a control channel.
+         * @param ms Elapsed time in milliseconds.
+         */
+        void clockGroupAffiliations(uint32_t ms);
 
         /**
          * @brief Helper to determine if the unit registration timeout is enabled or not.
@@ -298,6 +303,14 @@ namespace lookups
          */
         void setUnitRegTimeout(uint32_t timeout) { m_unitRegTimeout = timeout; }
 
+        /** @brief Default idle group affiliation lifetime in minutes. */
+        static constexpr uint32_t DEFAULT_GRP_AFF_TIMEOUT_MINUTES = 720U;
+
+        /**
+         * @brief Sets the idle timeout for new group affiliations.
+         * @param timeout Timeout in seconds.
+         */
+        void setGrpAffTimeout(uint32_t timeout) { m_grpAffTimeout = timeout; }
         /**
          * @brief Helper to determine if the group affiliation timeout is enabled or not.
          * @returns bool True, if idle group affiliation timeouts are disabled, otherwise false.
@@ -316,6 +329,11 @@ namespace lookups
          * @param callback Relase grant function callback.
          */
         void setReleaseGrantCallback(std::function<void(uint32_t, uint32_t, uint32_t, uint8_t)>&& callback) { m_releaseGrant = callback; }
+        /**
+         * @brief Sets the callback invoked after an idle group affiliation expires.
+         * @param callback Function receiving the unaffiliated source radio ID.
+         */
+        void setGrpAffTimeoutCallback(std::function<void(uint32_t)>&& callback) { m_grpAffExpired = callback; }
         /**
          * @brief Helper to set the unit deregistration callback.
          * @note Do not call AffiliationLookup get functions from within this callback, deadlock protection
@@ -341,6 +359,7 @@ namespace lookups
 
         //                 chNo      srcId     dstId     slot
         std::function<void(uint32_t, uint32_t, uint32_t, uint8_t)> m_releaseGrant;
+        std::function<void(uint32_t)> m_grpAffExpired;
         //                 srcId     auto
         std::function<void(uint32_t, bool)> m_unitDereg;
 
@@ -350,6 +369,7 @@ namespace lookups
         bool m_disableUnitRegTimeout;
         bool m_disableGrpAffTimeout;
         uint32_t m_unitRegTimeout;
+        uint32_t m_grpAffTimeout;
 
         bool m_verbose;
 

@@ -199,6 +199,19 @@ public:
         m_analogEnabled = false;
     }
 
+    std::vector<uint32_t> expiredAffiliations;
+
+    /**
+     * @brief Records group removals sent to the FNE.
+     * @param srcId Source radio ID.
+     * @returns True after recording the removal.
+     */
+    bool announceGroupAffiliationRemoval(uint32_t srcId) override
+    {
+        expiredAffiliations.push_back(srcId);
+        return true;
+    }
+
     /** @brief Marks the test network as ready to accept outbound frames. */
     void activateForTest() { m_status = network::NET_STAT_RUNNING; }
 
@@ -503,6 +516,48 @@ public:
     NXDNTestNetwork* m_network;
     nxdn::Control* m_control;
 };
+
+TEST_CASE("Conventional NXDN expires only the configured idle affiliation and informs the FNE", "[nxdn][host][aff-timeout]")
+{
+    NXDNHostHarness harness(true, true);
+    yaml::Node conf;
+    conf["protocols"]["nxdn"]["grpAffTimeoutMinutes"] = "1";
+    harness.m_control->setOptions(conf, "TEST", lookups::VoiceChData(), 1U, 1U, 1U, 1U, false);
+
+    auto* affiliations = harness.m_control->affiliations();
+    affiliations->setUnitRegTimeout(1U);
+    affiliations->unitReg(1001U);
+    affiliations->groupAff(1001U, 2001U);
+    harness.m_control->clockSiteData(30000U);
+    affiliations->touchUnitReg(1001U);
+    harness.m_control->clockSiteData(59999U);
+    REQUIRE(affiliations->isGroupAff(1001U, 2001U));
+    REQUIRE(harness.network()->expiredAffiliations.empty());
+
+    harness.m_control->clockSiteData(1U);
+    REQUIRE_FALSE(affiliations->isGroupAff(1001U, 2001U));
+    REQUIRE(affiliations->isUnitReg(1001U));
+    harness.m_control->clockSiteData(60000U);
+    REQUIRE(harness.network()->expiredAffiliations == std::vector<uint32_t>{ 1001U });
+}
+
+TEST_CASE("Conventional NXDN keeps legacy and disabled affiliations", "[nxdn][host][aff-timeout]")
+{
+    NXDNHostHarness harness;
+    yaml::Node conf;
+    SECTION("No timeout configured") {
+        conf["protocols"]["nxdn"]["control"]["enable"] = "false";
+    }
+    SECTION("Disable flag takes precedence") {
+        conf["protocols"]["nxdn"]["grpAffTimeoutMinutes"] = "1";
+        conf["protocols"]["nxdn"]["disableGrpAffTimeout"] = "true";
+    }
+
+    harness.m_control->setOptions(conf, "TEST", lookups::VoiceChData(), 1U, 1U, 1U, 1U, false);
+    harness.m_control->affiliations()->groupAff(1001U, 2001U);
+    harness.m_control->clockSiteData(43200000U);
+    REQUIRE(harness.m_control->affiliations()->isGroupAff(1001U, 2001U));
+}
 
 TEST_CASE("NXDN blocks inbound and outbound unit-to-unit network traffic", "[nxdn][host][network][u2u][u2u-block]")
 {

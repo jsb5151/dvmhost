@@ -499,6 +499,29 @@ public:
     dmr::Control* m_control;
 };
 
+TEST_CASE("DMR clocks the shared group affiliation timeout once across both slots", "[dmr][host][aff-timeout]")
+{
+    DMRHostHarness harness;
+    yaml::Node conf;
+    conf["protocols"]["dmr"]["control"]["enable"] = "true";
+    conf["protocols"]["dmr"]["control"]["slot"] = "2";
+    conf["protocols"]["dmr"]["grpAffTimeoutMinutes"] = "2";
+    harness.m_control->setOptions(conf, lookups::VoiceChData(), 1U, 1U, 1U, 1U, false);
+
+    auto* affiliations = harness.m_control->affiliations();
+    REQUIRE(affiliations != nullptr);
+    affiliations->groupAff(1001U, 2001U);
+    harness.m_control->clockSiteData(60000U);
+    REQUIRE(affiliations->isGroupAff(1001U, 2001U));
+
+    affiliations->replaceGroupAffiliations({ { 1001U, 2001U }, { 1002U, 2002U } });
+    harness.m_control->clockSiteData(60000U);
+    REQUIRE_FALSE(affiliations->isGroupAff(1001U, 2001U));
+    REQUIRE(affiliations->isGroupAff(1002U, 2002U));
+    harness.m_control->clockSiteData(60000U);
+    REQUIRE_FALSE(affiliations->isGroupAff(1002U, 2002U));
+}
+
 TEST_CASE("DMR blocks inbound and outbound unit-to-unit network traffic", "[dmr][host][network][u2u][u2u-block]")
 {
     DMRHostHarness harness(true, true, 0U, 1U, true);

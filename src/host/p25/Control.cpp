@@ -522,8 +522,7 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, const :
 
     m_controlChData = controlChData;
 
-    bool disableGrpAffTimeout = p25Protocol["disableGrpAffTimeout"].as<bool>(false);
-    m_affiliations->setDisableGrpAffTimeout(disableGrpAffTimeout);
+    const uint32_t grpAffTimeoutMinutes = Host::configureGrpAffTimeout(p25Protocol, *m_affiliations, m_network, m_enableControl);
     // set the grant release callback
     m_affiliations->setReleaseGrantCallback([=](uint32_t chNo, uint32_t srcId, uint32_t dstId, uint8_t slot) {
         const bool networkGrant = m_affiliations->isNetGranted(dstId);
@@ -650,8 +649,10 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, const :
 
         LogInfo("    Notify VCs of Active TGs: %s", m_ccNotifyActiveTG ? "yes" : "no");
 
-        if (disableGrpAffTimeout) {
+        if (grpAffTimeoutMinutes == 0U) {
             LogInfo("    Disable Group Affiliation Timeout: yes");
+        } else {
+            LogInfo("    Group Affiliation Timeout: %u minutes", grpAffTimeoutMinutes);
         }
 
         if (disableUnitRegTimeout) {
@@ -1230,6 +1231,8 @@ void Control::clockSiteData(uint32_t ms)
     if (m_enableControl) {
         // clock all the grant timers
         m_affiliations->clock(ms);
+    } else {
+        m_affiliations->clockGroupAffiliations(ms);
     }
 
     if (m_control != nullptr) {
